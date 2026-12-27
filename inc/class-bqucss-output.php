@@ -3,6 +3,21 @@ defined('ABSPATH') || exit;
 
 class BQUCSS_Output {
 
+    // The id WordPress gives the inline style of the bqucss-used-css handle
+    private const USED_CSS_ID = 'bqucss-used-css-inline-css';
+
+    // Finds <link> and <style> tags. Comments, noscript, scripts and the like match first as a
+    // whole, so tags written inside them are never touched.
+    private const TAGS = '~<!--.*?-->|<(noscript|script|template|textarea)\b.*?</\1\s*>|<link\b(?:[^>"\']++|"[^"]*"|\'[^\']*\')*+>|<style\b[^>]*>.*?</style\s*>~is';
+
+    // Stylesheets that always load normally, as in BerqWP
+    private const NEVER_HELD_BACK = [
+        '/plugins/stackable-ultimate-gutenberg-blocks-premium/dist/frontend_blocks.css',
+        '/plugins/stackable-v3-rc1/dist/frontend_blocks.css',
+        '/plugins/stackable-v3-rc1/dist/frontend_blocks_responsive.css',
+        '/public/css/ivory-search.min.css',
+    ];
+
     private bool   $buffer_started = false;
     private string $lock_file;
     private int    $lock_timeout = 120;
@@ -28,7 +43,9 @@ class BQUCSS_Output {
 
         wp_register_style('bqucss-used-css', false, [], BQUCSS_VERSION); // phpcs:ignore WordPress.WP.EnqueuedResourceParameters.MissingVersion
         wp_enqueue_style('bqucss-used-css');
-        wp_add_inline_style('bqucss-used-css', wp_strip_all_tags($used_css));
+        // Only "</style" can end the style tag. Stripping all tags also ate valid CSS, like
+        // @media (width<600px) and SVG images inside url().
+        wp_add_inline_style('bqucss-used-css', str_ireplace('</style', '<\/style', $used_css));
     }
 
     public function maybe_start_buffer(): void {
@@ -104,108 +121,171 @@ class BQUCSS_Output {
             return $buffer;
         }
 
-        // Apply global stylesheet loading mode (used CSS is already in <head> via wp_add_inline_style)
-        $buffer = $this->apply_stylesheet_mode($buffer);
+        // The page was printed without its used CSS, e.g. another visit generated it just now.
+        // Its stylesheets must stay.
+        if (strpos($buffer, self::USED_CSS_ID) === false) return $buffer;
 
-        return $buffer;
+        try {
+            $buffer = $this->used_css_first($buffer);
+            return $this->apply_stylesheet_mode($buffer, $storage->get_covered($url));
+        } catch (\Throwable $e) {
+            return $buffer;
+        }
     }
 
     // -------------------------------------------------------------------------
     // Stylesheet mode application
     // -------------------------------------------------------------------------
 
-    private function apply_stylesheet_mode(string $buffer): string {
-        $mode = get_option('bqucss_stylesheet_mode', 'immediate');
-        if ($mode === 'immediate') return $buffer;
+    /**
+     * Moves the used CSS in front of the page's first stylesheet. After one, its rules would win
+     * over that stylesheet's equally specific ones, like the style of an opened menu.
+     */
+    private function used_css_first(string $buffer): string {
+        if (!preg_match_all(self::TAGS, $buffer, $tags, PREG_OFFSET_CAPTURE)) return $buffer;
 
-        if ($mode === 'remove') {
-            $buffer = preg_replace('/<link[^>]+rel=["\']stylesheet["\'][^>]*\/?>/i', '', $buffer);
-            $buffer = preg_replace_callback(
-                '/<style(\b[^>]*)>(.*?)<\/style>/is',
-                function (array $m): string {
-                    if (strpos($m[1], 'data-bqucss') !== false || strpos($m[1], 'bqucss-used-css') !== false) return $m[0];
-                    return '';
-                },
-                $buffer
-            );
-            return $buffer;
-        }
+        $first = null;
+        foreach ($tags[0] as [$tag, $offset]) {
+            if (strpos(substr($tag, 0, 200), self::USED_CSS_ID) !== false) {
+                if ($first === null) return $buffer;
 
-        if ($mode === 'defer') {
-            $buffer = preg_replace_callback(
-                '/<link([^>]+)rel=["\']stylesheet["\']([^>]*)>/i',
-                [$this, 'defer_link_tag'],
-                $buffer
-            );
-            $buffer = preg_replace_callback(
-                '/<style(\b[^>]*)>(.*?)<\/style>/is',
-                [$this, 'defer_style_tag'],
-                $buffer
-            );
-            $buffer = str_replace('</body>', $this->get_defer_css_script() . '</body>', $buffer);
+                $buffer = substr_replace($buffer, '', $offset, strlen($tag));
+                return substr_replace($buffer, $tag, $first, 0);
+            }
+            if ($first === null && $this->is_css_tag($tag)) {
+                $first = $offset;
+            }
         }
 
         return $buffer;
     }
 
-    private function defer_style_tag(array $match): string {
-        if (strpos($match[1], 'data-bqucss') !== false || strpos($match[1], 'bqucss-used-css') !== false) return $match[0];
-        return '<script type="text/css-deferred"' . $match[1] . '>' . $match[2] . '</script>';
+    private function apply_stylesheet_mode(string $buffer, array $covered): string {
+        $mode = get_option('bqucss_stylesheet_mode', 'immediate');
+        if ($mode !== 'defer' && $mode !== 'remove') return $buffer;
+
+        $base   = BQUCSS_Extractor::getBaseUrl((string) get_option('home'));
+        $result = preg_replace_callback(self::TAGS, function (array $m) use ($mode, $covered, $base): string {
+            $tag = $m[0];
+            if (!$this->is_css_tag($tag) || !$this->can_hold_back($tag, $covered, $base)) return $tag;
+            if ($mode === 'remove') return '';
+            return stripos($tag, '<style') === 0 ? $this->defer_style_tag($tag) : $this->defer_link_tag($tag);
+        }, $buffer);
+
+        if ($result === null) return $buffer;
+        if ($mode === 'remove') return $result;
+
+        $end = strripos($result, '</body>');
+        if ($end === false) $end = strripos($result, '</html>');
+
+        return substr_replace($result, $this->get_defer_css_script(), $end, 0);
     }
 
-    private function defer_link_tag(array $match): string {
-        $tag = $match[0];
-
-        // Extract href value
-        if (!preg_match('/href=["\']([^"\']+)["\']/', $tag, $href_match)) {
-            return $tag;
+    /**
+     * Whether a tag matched by TAGS is a style or stylesheet that applies on screens.
+     */
+    private function is_css_tag(string $tag): bool {
+        if (stripos($tag, '<style') === 0) {
+            $open_tag = substr($tag, 0, strpos($tag, '>'));
+            return in_array(strtolower($this->get_attr($open_tag, 'type')), ['', 'text/css'], true);
         }
 
-        $href = $href_match[1];
+        $onload = $this->get_attr($tag, 'onload');
 
-        // Replace href with data-bqucss-href so the browser won't load it
-        $tag = str_replace(
-            ['href="' . $href . '"', "href='" . $href . "'"],
-            ['data-bqucss-href="' . $href . '"', "data-bqucss-href='" . $href . "'"],
-            $tag
-        );
-
-        // Also remove media="all" or similar so it doesn't interfere
-        return $tag;
+        return stripos($tag, '<link') === 0
+            && BQUCSS_Extractor::is_stylesheet_link($this->get_attr($tag, 'rel'), $onload)
+            && BQUCSS_Extractor::applies_to_screen(BQUCSS_Extractor::effective_media($this->get_attr($tag, 'media'), $onload));
     }
 
+    /**
+     * A stylesheet is only held back when the used CSS was made from it. One that couldn't be
+     * read, or that wasn't on the page back then, loads normally.
+     */
+    private function can_hold_back(string $tag, array $covered, string $base): bool {
+        $open_tag = substr($tag, 0, strpos($tag, '>') + 1);
+        if (strpos($open_tag, 'data-bqucss') !== false || strpos($open_tag, self::USED_CSS_ID) !== false) return false;
+        if (stripos($tag, '<style') === 0) return true;
+
+        $href = $this->get_attr($tag, 'href');
+        foreach (self::NEVER_HELD_BACK as $path) {
+            if (strpos($href, $path) !== false) return false;
+        }
+
+        return in_array(BQUCSS_Extractor::link_key(BQUCSS_Extractor::rel2abs($href, $base)), $covered, true);
+    }
+
+    private function defer_style_tag(string $tag): string {
+        $end      = strpos($tag, '>');
+        $open_tag = $this->remove_attr(substr($tag, 0, $end), 'type');
+        return substr_replace($open_tag, '<style type="text/bqucss-style"', 0, 6) . substr($tag, $end);
+    }
+
+    private function defer_link_tag(string $tag): string {
+        $onload = $this->get_attr($tag, 'onload');
+        $media  = BQUCSS_Extractor::effective_media($this->get_attr($tag, 'media'), $onload);
+        $href   = $this->get_attr($tag, 'href');
+
+        foreach (['href', 'rel', 'media', 'as'] as $name) {
+            $tag = $this->remove_attr($tag, $name);
+        }
+
+        // The async trick switches rel or media on load, the script below does that now
+        if (preg_match('/\.(?:rel|media)\s*=/', $onload)) {
+            $tag = $this->remove_attr($tag, 'onload');
+        }
+
+        return substr_replace(
+            $tag,
+            // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet -- rewrites a tag WordPress already printed
+            sprintf('<link rel="stylesheet" media="%s" data-bqucss-href="%s"', esc_attr($media), esc_attr($href)),
+            0,
+            5
+        );
+    }
+
+    private const ATTR = '~(?<=[\s"\'])%s\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>"\']+))~i';
+
+    private function get_attr(string $tag, string $name): string {
+        if (!preg_match(sprintf(self::ATTR, $name), $tag, $m)) return '';
+        return trim(html_entity_decode(end($m), ENT_QUOTES | ENT_HTML5));
+    }
+
+    private function remove_attr(string $tag, string $name): string {
+        return (string) preg_replace(sprintf(self::ATTR, $name), '', $tag, 1);
+    }
+
+    /**
+     * Loads the held back stylesheets on the first interaction and applies them all in one frame.
+     * One by one, the page would show with only part of its CSS and shift.
+     */
     private function get_defer_css_script(): string {
         return '<script id="bqucss-defer-css">' .
             '(function(){' .
-            'var l=false;' .
-            'function b(){' .
-                'if(l)return;l=true;' .
-                'document.querySelectorAll("link[data-bqucss-href]").forEach(function(el){' .
+            'var started=false,events=["click","scroll","keydown","mousemove","touchstart"];' .
+            'function load(){' .
+                'if(started)return;started=true;' .
+                'events.forEach(function(e){window.removeEventListener(e,load);});' .
+                'var links=document.querySelectorAll("link[data-bqucss-href]"),pending=links.length;' .
+                'function apply(){' .
+                    'links.forEach(function(el){el.media=el.getAttribute("data-bqucss-media");});' .
+                    'document.querySelectorAll("style[type=\'text/bqucss-style\']").forEach(function(el){el.type="text/css";});' .
+                '}' .
+                'function done(){if(--pending===0)apply();}' .
+                'links.forEach(function(el){' .
+                    'el.setAttribute("data-bqucss-media",el.getAttribute("media")||"all");' .
+                    'el.media="print";' . // download without applying
+                    'el.addEventListener("load",done,{once:true});' .
+                    'el.addEventListener("error",done,{once:true});' .
                     'el.setAttribute("href",el.getAttribute("data-bqucss-href"));' .
                     'el.removeAttribute("data-bqucss-href");' .
                 '});' .
-                'document.querySelectorAll("script[type=\'text/css-deferred\']").forEach(function(el){' .
-                    'var s=document.createElement("style");' .
-                    'Array.prototype.slice.call(el.attributes).forEach(function(a){' .
-                        'if(a.name!=="type")s.setAttribute(a.name,a.value);' .
-                    '});' .
-                    's.textContent=el.textContent;' .
-                    'document.head.appendChild(s);' .
-                    'el.parentNode.removeChild(el);' .
-                '});' .
-                '["click","scroll","keydown","mousemove","touchstart"].forEach(function(e){' .
-                    'window.removeEventListener(e,b);' .
-                '});' .
+                'if(!pending)apply();' .
             '}' .
-            '["click","scroll","keydown","mousemove","touchstart"].forEach(function(e){' .
-                'window.addEventListener(e,b,{once:true,passive:true});' .
-            '});' .
+            'events.forEach(function(e){window.addEventListener(e,load,{once:true,passive:true});});' .
             '})();' .
             '</script>';
     }
 
-    // -------------------------------------------------------------------------
-    // Buffer helpers
     // -------------------------------------------------------------------------
     // Guard / URL helpers
     // -------------------------------------------------------------------------

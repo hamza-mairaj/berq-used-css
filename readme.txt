@@ -1,10 +1,10 @@
-=== Berq Used CSS - Remove Unused CSS Automatically ===
+=== Berq Used CSS ===
 Contributors: berqwp, thevisionofhamza
 Tags: performance, speed, used css, optimization, page speed
 Requires at least: 5.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.19
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -75,7 +75,15 @@ The plugin automatically clears the saved CSS and re-generates it. This happens 
 
 = Which stylesheet loading mode should I choose? =
 
-Start with **Load immediately** (the default) - this already gives you a faster page by serving lean CSS. If you want the maximum speed boost, try **Load after interaction**, which delays the original stylesheets until the visitor scrolls or clicks. Use **Remove completely** only if you are confident the generated used CSS covers everything your pages need.
+Start with **Load immediately** (the default). It is the safest choice because your original stylesheets still load as usual. For a real speed boost, switch to **Load after interaction**, which holds the original stylesheets back until the visitor scrolls, clicks or moves the mouse. Use **Remove completely** only after checking your menus, popups and sliders, because the original stylesheets never load in this mode.
+
+= What happens to my site when I update from 1.0.x? =
+
+Your settings stay as they are. The saved CSS from the older version is deleted, and each page gets new used CSS on its next visit. That one visit can take a little longer. There is nothing you need to do.
+
+= What if a stylesheet cannot be read? =
+
+It keeps loading normally. The plugin only holds back or removes a stylesheet when its CSS was read and included in the used CSS.
 
 = Does it work with my theme and plugins? =
 
@@ -90,6 +98,18 @@ Yes - removing unused CSS directly reduces the amount of render-blocking CSS the
 1. Settings page
 
 == Changelog ==
+
+= 1.1.0 =
+* New engine for finding used CSS, the same one BerqWP uses. It checks every selector against the real elements of the page, so the used CSS is smaller and more accurate.
+* Animations, CSS variables, variable fonts and icon fonts are now handled correctly.
+* Load after interaction now applies all stylesheets at the same moment, so the page no longer shifts while they arrive.
+* Remove completely now keeps hover, focus and print styles, and the styles of menus and popups that scripts open.
+* Stylesheets that cannot be read keep loading normally instead of being held back or removed.
+* Used CSS is now placed before your other stylesheets, so it can never override them.
+* Changing a setting that affects the used CSS now clears the saved CSS automatically.
+* Fixed CSS being cut off when it contained a "<" character, for example in newer media queries or SVG images.
+* Security: only .css files are read from your server.
+* Your settings are kept when you update. Used CSS is made again on each page's next visit.
 
 = 1.0.19 =
 * Fixed is_used_selector always returning true for first element of the selector.
@@ -137,3 +157,8 @@ Yes - removing unused CSS directly reduces the amount of render-blocking CSS the
 * Option to strip @font-face rules and background images.
 * Compatible with major caching plugins and BerqWP.
 * Automatic cache invalidation on post save, theme/plugin update, Customizer save, and Elementor changes.
+
+== Upgrade Notice ==
+
+= 1.1.0 =
+New and more accurate used CSS engine from BerqWP. Your settings are kept, and used CSS is made again on each page's next visit.

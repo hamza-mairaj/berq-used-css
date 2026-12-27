@@ -180,7 +180,7 @@ class BQUCSS_Admin {
                 $count_html = '<strong id="bqucss-cache-count">' . esc_html(number_format_i18n($cache_count)) . '</strong>';
                 printf(
                     /* translators: %s: number of pages with cached used CSS, wrapped in <strong> and already escaped */
-                    _n('%s page has cached used CSS.', '%s pages have cached used CSS.', $cache_count, 'berq-used-css'),
+                    esc_html(_n('%s page has cached used CSS.', '%s pages have cached used CSS.', $cache_count, 'berq-used-css')),
                     $count_html // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $count_html is pre-escaped above
                 );
                 ?>

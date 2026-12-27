@@ -13,7 +13,10 @@ class BQUCSS_Processor {
             return false;
         }
 
-        $extractor = new BQUCSS_Extractor(get_option('home'));
+        $extractor = new BQUCSS_Extractor(
+            get_option('home'),
+            get_option('bqucss_stylesheet_mode', 'immediate') === 'remove'
+        );
 
         // Merge in any programmatically registered force-include/exclude patterns
         $extra_include = apply_filters('bqucss_force_include_patterns', []);
@@ -37,7 +40,7 @@ class BQUCSS_Processor {
 
         $storage = new BQUCSS_Storage();
 
-        return $storage->store($page_url, $used_css);
+        return $storage->store($page_url, $used_css, $extractor->covered);
     }
 
     private function fetch_html(string $url): string {
@@ -90,7 +93,8 @@ class BQUCSS_Processor {
             $css = preg_replace_callback(
                 '/([^{}]+)\{([^{}]+)\}/',
                 function (array $match) use ($pattern): string {
-                    if (@preg_match($pattern, $match[1])) return '';
+                    // Patterns saved before 1.1.0 were written for lists like ".a, .b", now ".a,.b"
+                    if (@preg_match($pattern, $match[1]) || @preg_match($pattern, str_replace(',', ', ', $match[1]))) return '';
                     return $match[0];
                 },
                 $css

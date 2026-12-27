@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Berq Used CSS
  * Description: Make your website load faster by removing unused CSS. Berq Used CSS automatically strips bloated stylesheets down to only what each page actually needs.
- * Version:     1.0.19
+ * Version:     1.1.0
  * Requires at least: 5.0
  * Requires PHP: 7.4
  * Author:      BerqWP
@@ -13,7 +13,7 @@
 
 defined('ABSPATH') || exit;
 
-define('BQUCSS_VERSION', '1.0.19');
+define('BQUCSS_VERSION', '1.1.0');
 define('BQUCSS_FILE',    __FILE__);
 define('BQUCSS_PATH',    plugin_dir_path(__FILE__));
 define('BQUCSS_URL',     plugin_dir_url(__FILE__));
@@ -52,11 +52,37 @@ function bqucss_deactivate(): void {
 }
 
 add_action('plugins_loaded', 'bqucss_boot');
+add_action('init', 'bqucss_maybe_upgrade');
+
+/**
+ * Stored used CSS from another version is made again on each page's next visit. Pages that a
+ * cache plugin stored keep working, they carry their CSS inside.
+ */
+function bqucss_maybe_upgrade(): void {
+    if (get_option('bqucss_version') === BQUCSS_VERSION) return;
+
+    update_option('bqucss_version', BQUCSS_VERSION);
+    delete_option('bqucss_queue'); // left behind by versions before 1.0.15
+    (new BQUCSS_Storage())->flush_all();
+}
+
+/**
+ * The stored used CSS depends on these settings, e.g. "Remove completely" keeps more rules.
+ */
+function bqucss_settings_changed(): void {
+    (new BQUCSS_Storage())->flush_all();
+    do_action('bqucss_flush_all');
+}
 
 function bqucss_boot(): void {
     // Admin is always initialised so the settings page is always accessible.
     if (is_admin()) {
         new BQUCSS_Admin();
+    }
+
+    foreach (['exclude_selectors', 'stylesheet_mode', 'remove_font_faces', 'remove_bg_images'] as $option) {
+        add_action('add_option_bqucss_' . $option,    'bqucss_settings_changed', 10, 0);
+        add_action('update_option_bqucss_' . $option, 'bqucss_settings_changed', 10, 0);
     }
 
     if (!get_option('bqucss_enabled', 1)) return;

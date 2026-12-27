@@ -3,123 +3,116 @@ defined('ABSPATH') || exit;
 
 use BerqUsedCSS\Deps\voku\helper\HtmlDomParser;
 
+/**
+ * Works out which CSS rules a page uses. This is BerqWP's Remove Unused CSS engine.
+ *
+ * Every element of the page goes into an index, and a rule is kept when each part of its
+ * selector exists on some element.
+ */
 class BQUCSS_Extractor {
 
-    // Instance property — NOT static. Prevents cross-instance HTML contamination.
-    private string $html = '';
+    // url() with double quotes, single quotes or none. Unquoted addresses are read in runs,
+    // one character at a time ran out of PCRE's stack on fonts embedded as base64.
+    const CSS_URL_PATTERN = '/url\(\s*(?:"([^"]*)"|\'([^\']*)\'|([^)\s\\\\]*(?:\\\\.[^)\s\\\\]*)*))\s*\)/i';
 
-    public string $combine_css = '';
-    public string $domain      = '';
-    public string $site_url    = '';
-    public array  $js_classes  = [];
-
-    // Static base arrays — configuration, not per-request state.
-    private static array $base_force_exclude = [
-        '/:focus[^)]/',
-        '/:hover[^)]/',
+    // Styles that only matter after an interaction, when the full CSS has loaded. Not when they're
+    // inside parentheses, like :not(:hover), which also applies before any interaction.
+    private const INTERACTION = [
+        '/:focus(?!\))/',
+        '/:hover(?!\))/',
     ];
 
-    private static array $base_force_include = [
+    // Selectors that are always kept, scripts add these to the page
+    private const KEEP = [
         '/\[.*\$.*=.*\]/',
-        '/\.elementor-motion-effects-element-type-background/',
         '/\.swiper-wrapper/',
-        '/\.woocommerce-js/',
-        '/\.et_pb_menu__logo img/',
         '/\.tns-/',
-        '/\.dtb-hamburger/',
-        '/\.elementor-social-icon/',
         '/\.visible/',
+        '/img\.(?:emoji|wp-smiley)/',
+
+        // Animation libraries
+        '/^\.(?:animated|do-animate|bounce|fadeIn|flash|headShake|jello|lightSpeedIn|pulse|rollIn|rotateIn)/',
+        '/^\.(?:rubberBand|shake|slideIn(?:Down|Left|Right|Up)|swing|tada|wobble|zoomIn)/',
+
+        // Elementor and The Plus Addons
+        '/\.elementor-motion-effects-element-type-background/',
+        '/\.elementor-social-icon/',
+        // Elementor's script adds this element and reads the screen size from its CSS
+        '/#elementor-device-mode/',
+        '/^\.elementor-screen-only/',
+        '/^\.elementor-element:where/',
+        '/^\.e-animation-(?:bob|bounce-in|bounce-out|buzz|float|grow|hang|pop|pulse|push|rotate|shrink|sink|skew|wobble)/',
+        '/^\.plus-canvas-content-wrap/',
+
+        // WooCommerce
+        '/\.woocommerce-js/',
+
+        // Divi
+        '/\.et_pb_menu__logo img/',
+        '/^\.et_pb_animation/',
+        '/^\.et_animated/',
+        '/^\.et_mobile_menu/',
+
+        // Avada, Astra, Stackable, Ivory Search
+        '/^\.awb-menu.collapse-enabled/',
+        '/^\.collapse-enabled/',
+        '/^\.ast-header-break-point/',
+        '/^\.stk-video-background/',
+        '/^\.stk-row/',
+        '/^\.is-menu$/',
+        '/^\.is-menu.is-dropdown/',
+
+        // Newspaper, ThemeREX and other themes
+        '/\.dtb-hamburger/',
         '/^\.td-js-loaded/',
         '/^\.lte-navwrapper-mobile/',
         '/^\.lte-navbar-items.navbar-mobile/',
         '/^\.navbar-mobile/',
         '/^\.theme-menu-mode-responsive/',
         '/^\.theme-menu-responsive-button/',
-        '/^\.stk-video-background/',
-        '/^\.is-menu.is-dropdown/',
-        '/^\.animated/',
-        '/^\.et_pb_animation/',
-        '/^\.et_animated/',
-        '/^\.et_mobile_menu/',
-        '/^\.awb-menu.collapse-enabled/',
-        '/^\.collapse-enabled/',
-        '/^\.do-animate/',
-        '/^\.ast-header-break-point/',
-        '/^\.plus-canvas-content-wrap/',
-        '/^\.elementor-element:where/',
-        '/^\.bounce/',
-        '/^\.bounceIn/',
-        '/^\.bounceInDown/',
-        '/^\.bounceInLeft/',
-        '/^\.bounceInRight/',
-        '/^\.bounceInUp/',
-        '/^\.e-animation-bob/',
-        '/^\.e-animation-bounce-in/',
-        '/^\.e-animation-bounce-out/',
-        '/^\.e-animation-buzz-out/',
-        '/^\.e-animation-buzz/',
-        '/^\.e-animation-float/',
-        '/^\.e-animation-grow-rotate/',
-        '/^\.e-animation-grow/',
-        '/^\.e-animation-hang/',
-        '/^\.e-animation-pop/',
-        '/^\.e-animation-pulse-grow/',
-        '/^\.e-animation-pulse-shrink/',
-        '/^\.e-animation-pulse/',
-        '/^\.e-animation-push/',
-        '/^\.e-animation-rotate/',
-        '/^\.e-animation-shrink/',
-        '/^\.e-animation-sink/',
-        '/^\.e-animation-skew-backward/',
-        '/^\.e-animation-skew-forward/',
-        '/^\.e-animation-skew/',
-        '/^\.e-animation-wobble-bottom/',
-        '/^\.e-animation-wobble-horizontal/',
-        '/^\.e-animation-wobble-skew/',
-        '/^\.e-animation-wobble-to-bottom-right/',
-        '/^\.e-animation-wobble-to-top-right/',
-        '/^\.e-animation-wobble-top/',
-        '/^\.e-animation-wobble-vertical/',
-        '/^\.fadeIn/',
-        '/^\.fadeInDown/',
-        '/^\.fadeInLeft/',
-        '/^\.fadeInRight/',
-        '/^\.fadeInUp/',
-        '/^\.flash/',
-        '/^\.headShake/',
-        '/^\.jello/',
-        '/^\.lightSpeedIn/',
-        '/^\.pulse/',
-        '/^\.rollIn/',
-        '/^\.rotateIn/',
-        '/^\.rotateInDownLeft/',
-        '/^\.rotateInDownRight/',
-        '/^\.rotateInUpLeft/',
-        '/^\.rotateInUpRight/',
-        '/^\.rubberBand/',
-        '/^\.shake/',
-        '/^\.slideInDown/',
-        '/^\.slideInLeft/',
-        '/^\.slideInRight/',
-        '/^\.slideInUp/',
-        '/^\.swing/',
-        '/^\.tada/',
-        '/^\.wobble/',
-        '/^\.zoomIn/',
-        '/^\.zoomInDown/',
-        '/^\.zoomInLeft/',
-        '/^\.zoomInRight/',
-        '/^\.zoomInUp/',
     ];
 
-    // Per-instance arrays — can be extended via add_force_include / add_force_exclude
-    private array $force_exclude = [];
-    private array $force_include = [];
+    // Classes scripts add, treated as present. A trailing * matches any ending.
+    private const JS_CLASSES = [
+        'js',
+        'woocommerce-js',
+        'woocommerce-product-gallery*',
+        'ast-desktop',
+        'ast-header-break-point',
+    ];
 
-    public function __construct(string $site_url) {
-        $this->site_url     = $site_url;
-        $this->force_exclude = self::$base_force_exclude;
-        $this->force_include = self::$base_force_include;
+    // Classes scripts add when something opens, only needed when the full CSS never loads
+    private const STATE_CLASSES = [
+        'active', 'open', 'opened', 'show', 'toggled', 'expanded', 'is-active', 'is-open', 'is-visible',
+    ];
+
+    public string $combine_css = '';
+    public string $site_url    = '';
+    public array  $js_classes  = self::JS_CLASSES;
+
+    // Stylesheets of the page whose CSS was read, see link_key(). Only these are safe to hold back.
+    public array $covered = [];
+
+    // True when the used CSS is all the page will ever get ("Remove completely"). Then it also
+    // keeps what the full CSS would bring later: hover, focus, print and states scripts add.
+    private bool $standalone;
+
+    private array  $force_exclude = [];
+    private array  $force_include = self::KEEP;
+    private array  $keyframes     = [];
+    private array  $protected     = [];
+    private array  $index         = [];
+    private string $clean_html    = '';
+
+    public function __construct(string $site_url, bool $standalone = false) {
+        $this->site_url   = $site_url;
+        $this->standalone = $standalone;
+
+        if ($standalone) {
+            $this->js_classes = array_merge($this->js_classes, self::STATE_CLASSES);
+        } else {
+            $this->force_exclude = self::INTERACTION;
+        }
     }
 
     public function add_force_include(array $patterns): void {
@@ -130,109 +123,166 @@ class BQUCSS_Extractor {
         $this->force_exclude = array_merge($this->force_exclude, $patterns);
     }
 
+    /**
+     * The CSS the page uses. Throws when the page or its CSS can't be read, so a half read
+     * page never ends up with half its CSS.
+     */
     public function process_css(string $html): string {
-        $this->html = $html;
-        $selectors  = [];
+        $this->clean_html = $this->clean_html($html);
+        $this->index      = self::build_index($this->clean_html);
 
-        $dom = HtmlDomParser::str_get_html($html);
+        $base_url          = self::getBaseUrl($this->site_url);
+        $seen              = [];
+        $used_css          = '';
         $used_fonts        = [];
         $used_font_weights = ['normal' => 1, '400' => 1];
-        $used_css          = '';
 
-        foreach ($dom->find('style') as $style) {
-            $style->setAttribute('data-bqucss-critical', '1');
-        }
+        $dom = HtmlDomParser::str_get_html($html);
 
-        foreach ($dom->find('link') as $link) {
-            $rel = strtolower($link->rel ?? '');
-            $as  = strtolower($link->as ?? '');
-            if ($rel === 'stylesheet' || $as === 'style') {
-                $link->setAttribute('data-bqucss-critical', '1');
+        foreach ($dom->find('style, link') as $node) {
+            // CSS inside <noscript> only applies when JavaScript is off
+            if (self::inside_noscript($node)) continue;
+
+            $media    = '';
+            $css_base = $base_url;
+
+            if ($node->tag === 'style') {
+                $css = '@media all { ' . $node->innertext . ' } ';
+            } else {
+                $onload = (string) $node->getAttribute('onload');
+                if (!self::is_stylesheet_link((string) $node->getAttribute('rel'), $onload)) continue;
+
+                // e.g. a print stylesheet, it never applies on a screen
+                $media = self::effective_media((string) $node->getAttribute('media'), $onload);
+                if (!self::applies_to_screen($media)) continue;
+
+                $href = html_entity_decode(trim((string) $node->getAttribute('href')), ENT_QUOTES | ENT_HTML5);
+                if ($href === '' || !self::is_valid_asset($href)) continue;
+
+                // The same file can appear as a preload and a stylesheet
+                $href = self::rel2abs($href, $base_url);
+                if (isset($seen[$href])) continue;
+                $seen[$href] = true;
+
+                $css = $this->fetch($href);
+                if ($css === false) continue;
+
+                $this->covered[] = self::link_key($href);
+                $css_base        = $href;
+            }
+
+            if (trim($css) === '') continue;
+
+            $css = $this->absolute_urls($css, $css_base);
+
+            if (!in_array(strtolower($media), ['', 'all', 'screen'], true)) {
+                $css = "@media $media {{$css}}";
+            }
+
+            $this->combine_css .= $css;
+
+            $css       = $this->minify_css($this->extract_used_css($css));
+            $css       = self::replace('/@media[^{]+\{\s*\}/i', '', $css);
+            $css       = self::replace('/@@+/', '', $css);
+            $used_css .= $css;
+
+            preg_match_all('/font-family\s*:\s*([^!;}]+)/', $css, $families);
+            preg_match_all('/font-weight\s*:\s*([^!;}]+)/', $css, $weights);
+
+            foreach ($families[1] as $family) {
+                foreach (explode(',', $family) as $name) {
+                    // Browsers match font names in any case
+                    $used_fonts[strtolower(trim($name, " \t\n\r\0\x0B'\""))] = 1;
+                }
+            }
+            foreach ($weights[1] as $weight) {
+                $used_font_weights[trim($weight, " \t\n\r\0\x0B'\"")] = 1;
             }
         }
 
-        $nodes = $dom->find('[data-bqucss-critical="1"]');
-        $href  = '';
+        $css = $used_css . $this->used_keyframes($used_css) . $this->used_font_faces($used_fonts, $used_font_weights);
+        $css = self::swap_font_display($css);
 
-        foreach ($nodes as $css_node) {
-            $local_css = '';
+        // Strings and url() are hidden while trimming so their content is never touched
+        $css = $this->protect_strings($css);
+        if (!$this->standalone) {
+            $css = $this->remove_unused_variables($css, $html);
+        }
+        $css = $this->remove_empty_rules($css);
+        $css = $this->minify_css($css, true);
 
-            if ($css_node->tag === 'style') {
-                $local_css = '@media all { ' . $css_node->innertext . ' } ';
+        return strtr($css, $this->protected);
+    }
+
+    // -------------------------------------------------------------------------
+    // Which stylesheets count
+    // -------------------------------------------------------------------------
+
+    /**
+     * Whether a <link> applies CSS to the page. "alternate" stylesheets don't, and a preload
+     * only does when its onload turns it into a stylesheet.
+     */
+    public static function is_stylesheet_link(string $rel, string $onload): bool {
+        $rel = preg_split('/\s+/', strtolower(trim($rel)));
+
+        if (in_array('alternate', $rel, true)) return false;
+        if (in_array('stylesheet', $rel, true)) return true;
+
+        $onload = html_entity_decode($onload, ENT_QUOTES | ENT_HTML5);
+
+        return in_array('preload', $rel, true) && preg_match('/\.rel\s*=\s*[\'"]stylesheet[\'"]/i', $onload);
+    }
+
+    /**
+     * The media a stylesheet ends up with. The async trick (media="print" with an onload that
+     * switches it, e.g. this.media='all') counts as the switched value.
+     */
+    public static function effective_media(string $media, string $onload): string {
+        $onload = html_entity_decode($onload, ENT_QUOTES | ENT_HTML5);
+
+        if (preg_match('/\.media\s*=\s*[\'"]([^\'"]*)[\'"]/', $onload, $swapped)) {
+            return trim($swapped[1]) ?: 'all';
+        }
+
+        return trim($media) ?: 'all';
+    }
+
+    /**
+     * True when any of the comma separated media queries can match a screen at some size.
+     */
+    public static function applies_to_screen(string $media): bool {
+        foreach (explode(',', strtolower($media)) as $query) {
+            $query   = preg_replace('/^only\s+/', '', trim($query));
+            $negated = strpos($query, 'not ') === 0;
+
+            if ($negated) {
+                $query = trim(substr($query, 4));
             }
 
-            if ($css_node->tag === 'link') {
-                $href   = $css_node->href ?? '';
-                $media  = $css_node->media ?? '';
-                $onload = $css_node->onload ?? '';
+            $type      = strpos($query, '(') === 0 ? 'all' : (preg_split('/\s+/', $query)[0] ?? '');
+            $is_screen = in_array($type, ['all', 'screen'], true);
 
-                if ($onload === "this.media='all'" || $onload === "this.media=&#039;all&#039;;this.onload=null;") {
-                    $media = 'all';
-                }
-
-                if ($media === 'print') continue;
-                if (!$this->is_valid_asset($href)) continue;
-
-                $base_url = $this->getBaseUrl($this->site_url);
-                $href     = $this->rel2abs($href, $base_url);
-
-                $response = $this->fetch($href);
-                if ($response === false) continue;
-
-                $local_css .= $response;
-            }
-
-            if (!empty($local_css)) {
-                $matches = $this->extractUrlsFromCss($local_css);
-                foreach ($matches as $url) {
-                    $url = trim($url);
-                    if (!empty($url) && $this->is_valid_asset($url)) {
-                        $local_css = $this->replace_url($url, $this->rel2abs($url, $href), $local_css);
-                    }
-                }
-
-                if (!empty($media) && $media !== 'screen') {
-                    $local_css = "@media $media {{$local_css}}";
-                }
-
-                $this->combine_css .= $local_css;
-
-                $css = $this->extract_used_css($local_css, $selectors);
-                $css = $this->minify_css($css);
-                $css = preg_replace('/@media[^{]+\{\s*\}/i', '', $css);
-                $css = preg_replace('/@@+/', '', $css);
-                $used_css .= $css;
-
-                preg_match_all('/font-family\s*:\s*([^!;}]+)/', $css, $mf);
-                preg_match_all('/font-weight\s*:\s*([^!;}]+)/', $css, $mw);
-
-                if (!empty($mf[1])) {
-                    foreach ($mf[1] as $ff) {
-                        if (strpos($ff, ',') !== false) {
-                            foreach (explode(',', $ff) as $fm) {
-                                $used_fonts[trim($fm, " \t\n\r\0\x0B'\"")] = 1;
-                            }
-                        } else {
-                            $used_fonts[trim($ff, " \t\n\r\0\x0B'\"")] = 1;
-                        }
-                    }
-                    foreach ($mw[1] as $fw) {
-                        $used_font_weights[trim($fw, " \t\n\r\0\x0B'\"")] = 1;
-                    }
-                }
+            // "not print" matches screens, "not screen and (max-width:600px)" can still match wide screens
+            if ($negated ? (!$is_screen || strpos($query, '(') !== false) : $is_screen) {
+                return true;
             }
         }
 
+        return false;
+    }
 
-        for ($i = 0; $i < 3; $i++) {
-            $used_css = preg_replace('/@media[^{]+\{\s*\}/i', '', $used_css);
+    /**
+     * A stylesheet's address without its version, to recognise it on a later visit.
+     */
+    public static function link_key(string $href): string {
+        return rtrim(preg_replace('/(?<=[?&])ver=[^&#]*&?/', '', $href), '?&');
+    }
+
+    private static function inside_noscript($node): bool {
+        for ($parent = $node->parent(); $parent; $parent = $parent->parent()) {
+            if ($parent->tag === 'noscript') return true;
         }
-
-        $font_faces = $this->used_font_faces($used_fonts, $used_font_weights);
-        $font_faces = str_replace('font-display:block;', 'font-display:swap;', $font_faces);
-        $font_faces = str_replace('font-style:', 'font-display:swap;font-style:', $font_faces);
-
-        return $used_css . $font_faces;
+        return false;
     }
 
     // -------------------------------------------------------------------------
@@ -256,13 +306,7 @@ class BQUCSS_Extractor {
     }
 
     private function cache_miss(string $url): bool {
-        $file = $this->get_external_cache_dir() . md5($url) . '.gz';
-        return (bool) @file_put_contents($file, gzencode('bqucss-404', 9), LOCK_EX);
-    }
-
-    private function is_cached_miss(string $url): bool {
-        if (!$this->has_cache($url)) return false;
-        return $this->get_cache($url) === 'bqucss-404';
+        return $this->cache_asset($url, 'bqucss-404');
     }
 
     private function get_cache(string $url): string {
@@ -276,132 +320,126 @@ class BQUCSS_Extractor {
 
     private function fetch(string $url) {
         if ($this->is_self_hosted_url($url)) {
-            if ($this->is_cached_miss($url)) return false;
-            $local_path = $this->url_to_path($url);
-            if ($local_path && is_file($local_path)) {
-                return (string) file_get_contents($local_path);
+            // Only .css files. A link to /wp-config.php would put the database password in the page.
+            $path = $this->url_to_path($url);
+            if ($path && preg_match('/\.css$/i', $path) && is_file($path)) {
+                return file_get_contents($path);
             }
-            $this->cache_miss($url);
             return false;
         }
-
-        if ($this->is_cached_miss($url)) return false;
 
         if ($this->has_cache($url)) {
-            return $this->get_cache($url);
+            $css = $this->get_cache($url);
+            return $css === 'bqucss-404' ? false : $css;
         }
 
-        $response         = wp_remote_get($url, ['timeout' => 30, 'sslverify' => false]);
-        $response_code    = wp_remote_retrieve_response_code($response);
-        $is_valid         = $response_code >= 200 && $response_code < 400;
+        // Safe: refuses addresses inside the server's own network
+        $response = wp_safe_remote_get($url, ['timeout' => 30]);
+        $code     = (int) wp_remote_retrieve_response_code($response);
 
-        if (is_wp_error($response) || !$is_valid) {
+        if (is_wp_error($response) || $code < 200 || $code >= 400) {
             $this->cache_miss($url);
             return false;
         }
 
-        $local_css = wp_remote_retrieve_body($response);
+        $css = wp_remote_retrieve_body($response);
 
-        preg_match_all('/@import\s+(?:url\s*\(\s*[\'"]?([^\'")]+)[\'"]?\s*\)|[\'"]([^\'";]+)[\'"])/', $local_css, $matches);
+        preg_match_all('/@import\s+(?:url\s*\(\s*[\'"]?([^\'")]+)[\'"]?\s*\)|[\'"]([^\'";]+)[\'"])/', $css, $imports);
 
-        if (!empty($matches[1])) {
-            foreach ($matches[1] as $import_url) {
-                $import_url = trim($import_url, " \t\n\r\0\x0B'\"");
-                if (empty($import_url)) continue;
+        foreach (array_filter($imports[1]) as $import) {
+            $import = self::rel2abs(trim($import), self::getBaseUrl($url));
+            if (!self::is_valid_asset($import)) continue;
 
-                $base       = $this->getBaseUrl($url);
-                $import_url = $this->rel2abs($import_url, $base);
-
-                if (!$this->is_valid_asset($import_url)) continue;
-
-                $sub = $this->fetch($import_url);
-                if ($sub === false) continue;
-
-                foreach ($this->extractUrlsFromCss($sub) as $url_func) {
-                    $url_func = trim($url_func);
-                    if (!empty($url_func)) {
-                        $sub = $this->replace_url($url_func, $this->rel2abs($url_func, $import_url), $sub);
-                    }
-                }
-
-                $local_css .= $sub;
+            $imported = $this->fetch($import);
+            if ($imported !== false) {
+                $css .= $this->absolute_urls($imported, $import);
             }
         }
 
-        $this->cache_asset($url, $local_css);
-        return $local_css;
+        $this->cache_asset($url, $css);
+        return $css;
     }
 
     // -------------------------------------------------------------------------
     // URL helpers
     // -------------------------------------------------------------------------
 
-    private function replace_url(string $search, string $replace, string $content): string {
-        if (strpos($content, "'$search'") !== false) {
-            $content = str_replace("'$search'", "'$replace'", $content);
+    private function absolute_urls(string $css, string $base): string {
+        foreach (array_unique(self::extractUrlsFromCss($css)) as $url) {
+            // url(#id) points at an SVG filter in the page itself
+            if ($url === '' || $url[0] === '#' || !self::is_valid_asset($url)) continue;
+            $css = $this->replace_url($url, self::rel2abs($url, $base), $css);
         }
-        if (strpos($content, "\"$search\"") !== false) {
-            $content = str_replace("\"$search\"", "\"$replace\"", $content);
-        }
-        if (strpos($content, "($search)") !== false) {
-            $content = str_replace("($search)", "($replace)", $content);
-        }
-        if (strpos($content, " $search ") !== false) {
-            $content = str_replace(" $search ", " $replace ", $content);
-        }
-        return $content;
+        return $css;
     }
 
-    private function is_valid_asset(string $url): bool {
+    private function replace_url(string $search, string $replace, string $content): string {
+        return str_replace(
+            ["'$search'", "\"$search\"", "($search)", " $search "],
+            ["'$replace'", "\"$replace\"", "($replace)", " $replace "],
+            $content
+        );
+    }
+
+    private static function is_valid_asset(string $url): bool {
         return strpos($url, 'data:') === false;
     }
 
     public static function rel2abs(string $rel, string $base): string {
-        if (wp_parse_url($rel, PHP_URL_SCHEME) !== null && wp_parse_url($rel, PHP_URL_SCHEME) !== '') {
+        if ($rel === '' || wp_parse_url($rel, PHP_URL_SCHEME)) {
             return $rel;
         }
-        if (strpos($rel, '//') === 0) {
-            $scheme = wp_parse_url($base, PHP_URL_SCHEME) ?: 'https';
-            return $scheme . ':' . $rel;
+
+        // A full address further in, e.g. "example.com/https://example.com/a.css", would be mangled below
+        if (preg_match('#https?://#i', $rel)) {
+            return $rel;
         }
-        if (!empty($rel) && ($rel[0] === '#' || $rel[0] === '?')) {
+
+        if (strpos($rel, '//') === 0) {
+            return (wp_parse_url($base, PHP_URL_SCHEME) ?: 'https') . ':' . $rel;
+        }
+
+        if ($rel[0] === '#' || $rel[0] === '?') {
             return $base . $rel;
         }
 
-        extract(wp_parse_url($base)); // provides $scheme, $host, $path
-        $path = preg_replace('#/[^/]*$#', '', $path ?? '');
+        $parts = wp_parse_url($base);
+        $host  = $parts['host'] ?? '';
+        $port  = isset($parts['port']) ? ':' . $parts['port'] : '';
+        $path  = $rel[0] === '/' ? '' : preg_replace('#/[^/]*$#', '', $parts['path'] ?? '');
 
-        if (!empty($rel) && $rel[0] === '/') {
-            $path = '';
-        }
-
-        $abs = ($host ?? '') . $path . '/' . $rel;
+        $abs = "$host$port$path/$rel";
         $re  = ['#(/\.?/)#', '#/(?!\.\.)[^/]+/\.\./#'];
         for ($n = 1; $n > 0; $abs = preg_replace($re, '/', $abs, -1, $n));
 
-        return ($scheme ?? 'https') . '://' . $abs;
+        // Drop '..' that goes above the root, like browsers do
+        $abs = preg_replace('#^([^/]*)(/\.\.)+(?=/|$)#', '$1', $abs);
+
+        return ($parts['scheme'] ?? 'https') . '://' . $abs;
     }
 
     public static function getBaseUrl(string $fileUrl): string {
-        $parsed  = wp_parse_url($fileUrl);
-        $scheme  = isset($parsed['scheme']) ? $parsed['scheme'] . '://' : '';
-        $host    = $parsed['host'] ?? '';
-        $path    = $parsed['path'] ?? '';
-        $base    = preg_replace('/\/[^\/]+$/', '/', $path);
-        return $scheme . $host . $base;
+        $parsed = wp_parse_url($fileUrl);
+        $scheme = isset($parsed['scheme']) ? $parsed['scheme'] . '://' : '';
+        $port   = isset($parsed['port']) ? ':' . $parsed['port'] : '';
+        $base   = preg_replace('/\/[^\/]+$/', '/', $parsed['path'] ?? '');
+        return $scheme . ($parsed['host'] ?? '') . $port . $base;
     }
 
     public static function extractUrlsFromCss(string $css): array {
         $urls = [];
-        preg_match_all('/url\((.*?)\)/i', $css, $matches);
-        foreach ($matches[1] as $match) {
-            $urls[] = trim($match, "'\"\t ");
+        preg_match_all(self::CSS_URL_PATTERN, $css, $matches, PREG_SET_ORDER);
+
+        foreach ($matches as $match) {
+            // Only one of the three groups is filled
+            $unquoted = preg_replace('/\\\\(.)/', '$1', $match[3] ?? '');
+            $urls[]   = trim(($match[1] ?? '') . ($match[2] ?? '') . $unquoted);
         }
+
         return $urls;
     }
 
     private function is_self_hosted_url(string $url): bool {
-        if (empty($url)) return false;
         if (strpos($url, '//') === false) return true;
         $site_host = wp_parse_url(site_url(), PHP_URL_HOST);
         $url_host  = wp_parse_url($url, PHP_URL_HOST);
@@ -409,13 +447,8 @@ class BQUCSS_Extractor {
     }
 
     private function url_to_path(string $url) {
-        if (strpos($url, '?') !== false) {
-            $url = explode('?', $url)[0];
-        }
-        if (strpos($url, '//') === 0) {
-            $path = wp_parse_url('https:' . $url, PHP_URL_PATH);
-            return realpath(ABSPATH . ltrim($path ?? '', '/'));
-        }
+        $url = preg_replace('/[?#].*$/', '', $url);
+
         $content_url = content_url();
         if (strpos($url, $content_url) === 0) {
             return str_replace($content_url, WP_CONTENT_DIR, $url);
@@ -428,314 +461,377 @@ class BQUCSS_Extractor {
     }
 
     // -------------------------------------------------------------------------
-    // Font faces
+    // Fonts and animations
     // -------------------------------------------------------------------------
 
+    /**
+     * Text shows in a fallback font until the web font arrives, instead of staying invisible.
+     */
+    public static function swap_font_display(string $css): string {
+        return self::replace_callback('/@font-face\s*\{([^}]*)\}/i', function (array $m): string {
+            if (preg_match('/font-display\s*:\s*(swap|fallback|optional)\b/i', $m[1])) {
+                return $m[0];
+            }
+            $rules = preg_replace('/font-display\s*:[^;}]*;?/i', '', $m[1]);
+            return '@font-face{font-display:swap;' . ltrim($rules) . '}';
+        }, $css);
+    }
+
     private function used_font_faces(array $used_fonts, array $used_font_weights): string {
-        preg_match_all('/@font-face\s*{[^}]*}/', $this->combine_css, $matches);
+        // Browser defaults make b, strong, th and h1-h6 bold without any CSS saying so
+        $used_font_weights['bold'] = 1;
         $used = '';
+
+        preg_match_all('/@font-face\s*{[^}]*}/', $this->combine_css, $matches);
+
         foreach ($matches[0] as $font) {
-            preg_match('/font-family\s*:\s*([^;}]+)/', $font, $mf);
-            preg_match('/font-weight\s*:\s*([^;}]+)/', $font, $mw);
-            $family = isset($mf[1]) ? trim($mf[1], " \t\n\r\0\x0B'\"") : '';
-            $weight = isset($mw[1]) ? trim($mw[1], " \t\n\r\0\x0B'\"") : '';
-            if (!empty($used_fonts[$family]) && !empty($used_font_weights[$weight])) {
+            if (!preg_match('/font-family\s*:\s*([^;}]+)/', $font, $family)) continue;
+
+            // font-weight is optional and defaults to normal, icon fonts often skip it
+            $weight = preg_match('/font-weight\s*:\s*([^;}]+)/', $font, $m) ? trim($m[1], " \t\n\r\0\x0B'\"") : 'normal';
+            $family = strtolower(trim($family[1], " \t\n\r\0\x0B'\""));
+
+            if (isset($used_fonts[$family]) && self::is_font_weight_used($weight, $used_font_weights)) {
                 $used .= $font;
             }
         }
+
         return $used;
+    }
+
+    // $face_weight can be one weight (700, bold) or a variable font range (100 900)
+    private static function is_font_weight_used(string $face_weight, array $used_font_weights): bool {
+        $to_number = function ($weight) {
+            $weight = strtolower(trim((string) $weight));
+            if ($weight === 'normal') return 400;
+            if ($weight === 'bold') return 700;
+            return is_numeric($weight) ? (float) $weight : null;
+        };
+
+        $range = array_map($to_number, preg_split('/\s+/', $face_weight));
+        $min   = $range[0];
+        $max   = $range[1] ?? $range[0];
+
+        if ($min === null || $max === null) return true; // a weight we can't read, keep the font
+
+        foreach (array_keys($used_font_weights) as $used) {
+            $used = strtolower((string) $used);
+
+            // Relative or computed weights could land on any face of the family
+            if (in_array($used, ['bolder', 'lighter'], true) || strpos($used, 'var(') !== false) return true;
+
+            $n = $to_number($used);
+            if ($n !== null && $n >= $min && $n <= $max) return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * The @keyframes the used CSS refers to. extract_used_css() sets every block aside.
+     */
+    private function used_keyframes(string $used_css): string {
+        preg_match_all('/animation(?:-name)?\s*:([^;}]+)/i', $used_css, $matches);
+
+        $names = [];
+        foreach ($matches[1] as $value) {
+            foreach (preg_split('/[\s,]+/', $value) as $word) {
+                $names[trim($word, '\'"')] = 1;
+            }
+        }
+
+        $css = '';
+        foreach ($this->keyframes as $name => $blocks) {
+            // Without the full CSS, also those named in a variable or an inline style
+            if (isset($names[$name])
+                || ($this->standalone && (strpos($used_css, (string) $name) !== false || strpos($this->clean_html, (string) $name) !== false))
+            ) {
+                $css .= implode('', $blocks);
+            }
+        }
+
+        return $css;
+    }
+
+    // -------------------------------------------------------------------------
+    // The page's elements
+    // -------------------------------------------------------------------------
+
+    /**
+     * The page without the parts that hold no elements: styles, scripts and comments.
+     */
+    private function clean_html(string $html): string {
+        $dom = HtmlDomParser::str_get_html($html);
+
+        // <noscript> first, then the rest is looked up again, so a tag that was inside one
+        // is never touched after it's gone
+        foreach ($dom->find('noscript') as $node) {
+            $node->outertext = '';
+        }
+        $dom = HtmlDomParser::str_get_html((string) $dom);
+
+        foreach ($dom->find('meta, style, script, link') as $node) {
+            // Markup templates (e.g. type="text/template") are rendered into the page by scripts
+            if ($node->tag === 'script' && preg_match('/template|html|tmpl/i', (string) $node->getAttribute('type'))) {
+                continue;
+            }
+            $node->outertext = '';
+        }
+
+        return self::replace('/<!--.*?-->/s', '', (string) $dom);
+    }
+
+    /**
+     * The page's elements with their tag, classes, id and attribute names, plus lookup tables
+     * so a selector part finds its candidate elements quickly.
+     */
+    private static function build_index(string $html): array {
+        $index = ['elements' => [], 'tag' => [], 'class' => [], 'id' => [], 'attr' => []];
+
+        $found = preg_match_all('/<([a-zA-Z][\w:-]*)((?:[^>"\']++|"[^"]*"|\'[^\']*\')*+)>/', $html, $tags, PREG_SET_ORDER);
+        if (!$found) {
+            throw new RuntimeException('The page has no readable elements');
+        }
+
+        foreach ($tags as $i => $tag) {
+            $el = ['tag' => strtolower($tag[1]), 'class' => [], 'id' => '', 'attr' => []];
+
+            preg_match_all('/([^\s=\/"\']+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\']+)))?/', $tag[2], $attrs, PREG_SET_ORDER);
+
+            foreach ($attrs as $attr) {
+                $name  = strtolower($attr[1]);
+                $value = html_entity_decode(($attr[2] ?? '') . ($attr[3] ?? '') . ($attr[4] ?? ''), ENT_QUOTES);
+
+                $el['attr'][$name]      = 1;
+                $index['attr'][$name][] = $i;
+
+                if ($name === 'class') {
+                    foreach (preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) as $class) {
+                        $el['class'][$class]      = 1;
+                        $index['class'][$class][] = $i;
+                    }
+                }
+
+                if ($name === 'id') {
+                    $el['id']              = $value;
+                    $index['id'][$value][] = $i;
+                }
+            }
+
+            $index['tag'][$el['tag']][] = $i;
+            $index['elements'][$i]      = $el;
+        }
+
+        return $index;
     }
 
     // -------------------------------------------------------------------------
     // Selector matching
     // -------------------------------------------------------------------------
 
-    static function next_token(string $sel, int $current = 0) {
-        $tokens     = [' ', '.', '#'];
-        $characters = str_split($sel);
-
-        foreach ($characters as $index => $char) {
-            if ($index >= $current && in_array($char, $tokens, true)) {
-
-                if (!isset($characters[$index - 1])) {
-                    return ['char' => $char, 'pos' => $index];
-                }
-
-                $prev_sibling = $characters[$index - 1];
-
-                if ($char === '.' && $prev_sibling === '\\') continue;
-                if ($char === '#' && $prev_sibling === '\\') continue;
-                return ['char' => $char, 'pos' => $index];
-            }
-        }
-
-        return false;
-    }
-
-    private static function matches_js_class(string $class, array $js_classes): bool {
-        foreach ($js_classes as $pattern) {
-            if (substr($pattern, -1) === '*') {
-                if (strpos($class, substr($pattern, 0, -1)) === 0) return true;
-            } else {
-                if ($class === $pattern) return true;
+    private function is_js_class(string $class): bool {
+        foreach ($this->js_classes as $pattern) {
+            if (substr($pattern, -1) === '*' ? strpos($class, substr($pattern, 0, -1)) === 0 : $class === $pattern) {
+                return true;
             }
         }
         return false;
     }
 
-    private function is_selector_used(string $selector, array $html_selectors, array $js_classes = []): bool {
-        if (empty($selector)) return false;
+    private function is_selector_used(string $selector): bool {
+        if ($selector === '') return false;
 
-        foreach ($this->force_exclude as $keyword) {
-            if (preg_match($keyword, $selector)) return false;
+        foreach ($this->force_exclude as $pattern) {
+            if (preg_match($pattern, $selector)) return false;
         }
 
         if ($selector === ':root') return true;
 
-        foreach ($this->force_include as $keyword) {
-            if (preg_match($keyword, $selector)) return true;
+        foreach ($this->force_include as $pattern) {
+            if (preg_match($pattern, $selector)) return true;
         }
 
-        $selector = preg_replace('/:{1,2}[a-zA-Z-]+(\((?:[^()]*|\([^()]*\))*\))?/', '', $selector);
-        $selector = trim($selector);
-        if (empty($selector)) return true;
+        // Attribute selectors: only the attribute name is checked, [type="a b"] becomes [type]
+        $selector = preg_replace('/\[\s*([\w-]+)[^\]]*\]/', '[$1]', $selector);
 
-        $selector = str_replace([' > ', '>', ' + ', '+', ' ~ ', '~', ' *'], [' ', ' ', ' ', ' ', ' ', ' ', ''], $selector);
+        // Pseudo classes and elements are state, not structure. :not(...) etc. go with their contents.
+        // (?1) recurses so any nesting depth works, ++ stops runaway backtracking.
+        $selector = preg_replace('/(?<!\\\\):{1,2}[a-zA-Z-]+(\((?:[^()]++|(?1))*\))?/', '', (string) $selector);
 
-        if (strpos($selector, '*') !== false) return true;
+        if ($selector === null) return true; // couldn't parse, keep the rule
 
-        if (strpos($selector, '.') !== false && !empty($js_classes)) {
-            preg_match_all('/\.([a-zA-Z0-9_\\\:\\/\\-]+)/', $selector, $matches);
-            if (!empty($matches[1])) {
-                $has_js = false;
-                foreach ($matches[1] as $class) {
-                    if (self::matches_js_class($class, $js_classes)) {
-                        $selector = preg_replace('/\.' . preg_quote($class, '/') . '(?=[\s.#>+~\[\]:,)]|$)/', '', $selector);
-                        $has_js   = true;
-                    }
-                }
-                if ($has_js) {
-                    $selector = trim(preg_replace('/\s+/', ' ', $selector));
-                    if (empty($selector)) return true;
-                }
+        // Every part between combinators must exist on some element. How the parts are nested is
+        // not checked, which keeps this on the safe side.
+        foreach (preg_split('/\s*[>+~]\s*|\s+/', trim($selector)) as $compound) {
+            if ($compound !== '' && $compound !== '*' && !$this->compound_exists($compound)) return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Checks that one element has everything a compound selector asks for, e.g. a.btn.primary#cta
+     */
+    private function compound_exists(string $compound): bool {
+        if (!preg_match('/^([a-zA-Z][\w-]*|\*)?((?:[.#](?:\\\\.|[\w-])+|\[[\w-]+\])*)$/', $compound, $m)) {
+            return true; // syntax we don't parse, keep it
+        }
+
+        $tag     = $m[1] === '*' ? '' : strtolower($m[1]);
+        $classes = $ids = $attrs = [];
+
+        preg_match_all('/([.#])((?:\\\\.|[\w-])+)|\[([\w-]+)\]/', $m[2], $parts, PREG_SET_ORDER);
+
+        foreach ($parts as $part) {
+            if (!empty($part[3])) {
+                $attrs[] = strtolower($part[3]);
+                continue;
+            }
+
+            $name = preg_replace('/\\\\(.)/', '$1', $part[2]);
+
+            if ($part[1] === '#') {
+                $ids[] = $name;
+            } elseif (!$this->is_js_class($name)) {
+                $classes[] = $name;
             }
         }
 
-        $starts_with_tag = false;
-        $tag_name        = '';
+        $candidates = [];
+        foreach ($ids as $id)        $candidates[] = $this->index['id'][$id] ?? [];
+        foreach ($classes as $class) $candidates[] = $this->index['class'][$class] ?? [];
+        if ($tag !== '')             $candidates[] = $this->index['tag'][$tag] ?? [];
+        foreach ($attrs as $attr)    $candidates[] = $this->index['attr'][$attr] ?? [];
 
-        if (!empty($selector) && !in_array($selector[0], ['.', '#', ' '], true)) {
-            if (preg_match('/^([a-zA-Z][a-zA-Z0-9-]*)/i', $selector, $m)) {
-                $tag_name    = strtolower($m[1]);
-                $tag_regex   = '<' . preg_quote($tag_name, '/') . '\\b[^>]*>';
-                if (!preg_match("/$tag_regex/", $this->html)) return false;
-                $starts_with_tag = true;
-                $selector        = ltrim(substr($selector, strlen($m[1])));
-                if (empty($selector)) return true;
-            } else {
-                return true;
+        if (!$candidates) return true; // only classes scripts add
+
+        // Without the full CSS one part is enough: .menu.sticky and body.modal-open match once
+        // a script adds the class, and nothing else would bring their styles
+        if ($this->standalone) return (bool) array_filter($candidates);
+
+        // The first is the most specific, it has the fewest elements to check
+        foreach ($candidates[0] as $i) {
+            $el = $this->index['elements'][$i];
+
+            if ($tag !== '' && $el['tag'] !== $tag) continue;
+            foreach ($classes as $class) {
+                if (!isset($el['class'][$class])) continue 2;
             }
-        }
-
-        $token          = self::next_token($selector);
-        $reg            = '';
-        $prev           = null;
-        $last_pos       = -1;
-        $iteration_count = 0;
-        $max_iterations = strlen($selector);
-        $herahicle_match = [];
-
-        while ($token !== false) {
-            $char = $token['char'];
-            $pos  = $token['pos'];
-
-            if ($pos === $last_pos) break;
-            $iteration_count++;
-            if ($iteration_count > $max_iterations) break;
-            $last_pos = $pos;
-
-            if ($char === '.') {
-                $next_token = self::next_token($selector, $pos + 1);
-                $next       = $next_token['char'] ?? false;
-                $length     = ($next_token['pos'] ?? strlen($selector)) - $pos;
-                $class      = substr($selector, $pos + 1, $length - 1);
-                $token      = $next_token;
-
-                $class = preg_replace('/\\\\(.)/u', '$1', $class);
-
-                if (strpos($class, '\[') === false && strpos($class, '[') !== false) {
-                    preg_match_all('/\[((?:[^]]+)?)/', $class, $attr_matches);
-                    $class = preg_replace("/\[[^>\]]+]/", '', $class);
-                    foreach ($attr_matches[1] as $match) {
-                        $match     = explode('=', $match)[0];
-                        $match     = preg_quote($match, '/');
-                        $match_att = '<(?:[^>]+)?' . $match . '(?:[^>]+)?>';
-                        if (!preg_match("/$match_att/", $this->html)) return false;
-                    }
-                }
-
-                $esc = preg_quote($class, '/');
-
-                if ($prev === null && $next === ' ') {
-                    $reg .= 'class\s*=\s*[\'"](?=[^"\']*(?:\s' . $esc . '|' . $esc . '\s|\b' . $esc . '\b))[^\'"]*[\'"][^>]*>';
-                } elseif ($prev === null && $next === '.') {
-                    $reg .= 'class\s*=\s*[\'"](?=[^"\']*(?:\s' . $esc . '|' . $esc . '\s|\b' . $esc . '\b))';
-                } elseif ($prev === '.' && $next === '.') {
-                    $reg .= '(?=[^"\']*(?:\s' . $esc . '|' . $esc . '\s))';
-                } elseif ($prev === '.' && $next === ' ') {
-                    $reg .= '(?=[^"\']*(?:\s' . $esc . '|' . $esc . '\s|\b' . $esc . '\b))(?:[^\'"]+)?[\'"][^>]*>';
-                } elseif ($prev === ' ' && $next === false) {
-                    $reg .= 'class\s*=\s*[\'"](?=[^"\']*(?:\s' . $esc . '|' . $esc . '\s|\b' . $esc . '\b))(?:[^\'"]+)?[\'"][^>]*>';
-                } elseif ($prev === ' ' && $next === '.') {
-                    $reg .= 'class\s*=\s*[\'"](?=[^"\']*(?:\s' . $esc . '|' . $esc . '\s|\b' . $esc . '\b))';
-                } elseif ($prev === '.' && $next === false) {
-                    $reg .= '(?=[^"\']*(?:\s' . $esc . '|' . $esc . '\s|\b' . $esc . '\b))(?:[^\'"]+)?[\'"]';
-                } elseif ($prev === null && $next === false) {
-                    $reg .= 'class\s*=\s*[\'"][^\'"]*' . $esc . '(?:[^\'"]+)?[\'"][^>]*>';
-                } elseif ($prev === '#' && $next === ' ') {
-                    $reg .= '.*?class\s*=\s*[\'"](?=[^"\']*(?:\s' . $esc . '|' . $esc . '\s|\b' . $esc . '\b))(?:[^\'"]+)?[\'"][^>]*>';
-                }
-
-            } elseif ($char === ' ') {
-                $next_token = self::next_token($selector, $pos + 1);
-                $token      = $next_token;
-                $next       = $next_token['char'] ?? false;
-
-                if (!empty($reg)) {
-                    if (preg_match("/$reg/", $this->html)) {
-                        $prev = $char;
-                        $reg  = '';
-                    } else {
-                        return false;
-                    }
-                }
-            } elseif ($char === '#') {
-                $next_token = self::next_token($selector, $pos + 1);
-                $next       = $next_token['char'] ?? false;
-                $length     = ($next_token['pos'] ?? strlen($selector)) - $pos;
-                $id         = substr($selector, $pos + 1, $length - 1);
-                $token      = $next_token;
-
-                $id = preg_replace('/\\\\(.)/u', '$1', $id);
-
-                if (strpos($id, '\[') === false && strpos($id, '[') !== false) {
-                    preg_match_all('/\[((?:[^]]+)?)/', $id, $attr_matches);
-                    $id = preg_replace("/\[[^>\]]+]/", '', $id);
-                    foreach ($attr_matches[1] as $match) {
-                        $match     = explode('=', $match)[0];
-                        $match     = preg_quote($match, '/');
-                        $match_att = '<(?:[^>]+)?' . $match . '(?:[^>]+)?>';
-                        if (!preg_match("/$match_att/", $this->html)) return false;
-                    }
-                }
-
-                $esc = preg_quote($id, '/');
-
-                if ($prev === null && $next === false) {
-                    $reg .= 'id\s*=\s*[\'"][^\'"]*' . $esc . '(?:[^\'"]+)?[\'"][^>]*>';
-                } elseif ($prev === null && $next === '.') {
-                    $reg .= 'id\s*=\s*[\'"][^\'"]*' . $esc . '[\'"]';
-                } elseif ($prev === null && $next === ' ') {
-                    $reg .= 'id\s*=\s*[\'"][^\'"]*' . $esc . '(?:[^\'"]+)?[\'"][^>]*>';
-                } elseif ($prev === ' ' && $next === false) {
-                    $reg .= 'id\s*=\s*[\'"][^\'"]*' . $esc . '(?:[^\'"]+)?[\'"][^>]*>';
-                } elseif ($prev === ' ' && $next === '.') {
-                    $reg .= 'id\s*=\s*[\'"][^\'"]*' . $esc . '(?:[^\'"]+)?[\'"]';
-                }
-
-            } elseif (in_array($char, ['>', '+', '~'], true)) {
-                return true;
-            } else {
-                break;
+            foreach ($ids as $id) {
+                if ($el['id'] !== $id) continue 2;
+            }
+            foreach ($attrs as $attr) {
+                if (!isset($el['attr'][$attr])) continue 2;
             }
 
-            $prev = $char;
+            return true;
         }
 
-        if ($starts_with_tag) {
-            $reg = '<' . preg_quote($tag_name, '/') . '\\b[^>]*>';
-        }
-
-        if (!empty($herahicle_match)) {
-            if (!empty($reg)) $herahicle_match[] = $reg;
-            $last_pos_h = 0;
-            foreach ($herahicle_match as $i => $r) {
-                preg_match("/$r/", $this->html, $m);
-                if (!empty($m[0])) {
-                    $strpos = strpos($this->html, $m[0]);
-                    if ($strpos === false) return false;
-                    if ($last_pos_h > 0 && $strpos < $last_pos_h) return false;
-                    $last_pos_h = $strpos;
-                    if ($last_pos_h > 0 && $strpos > $last_pos_h && ($i + 1) === count($herahicle_match)) {
-                        return true;
-                    }
-                } else {
-                    return false;
-                }
-            }
-        }
-
-        return (bool) preg_match("/$reg/", $this->html);
+        return false;
     }
 
     // -------------------------------------------------------------------------
     // CSS block extraction
     // -------------------------------------------------------------------------
 
-    private function extract_used_css(string $css, array $selectors): string {
-        $css = preg_replace('/\/\*[\s\S]*?\*\//', '', $css);
-        $css = preg_replace('/@font-face\s*\{(?:[^{}]+|\{[^}]*\})*\}/is', '', $css);
-        $css = preg_replace('/@charset\s+["\'][^"\']+["\']\s*;/i', '', $css);
-        $css = preg_replace('/@import\s+(?:url\s*\(\s*["\']?[^)]+["\']?\s*\)|["\'][^"\']+["\'])\s*[^;]*;?/i', '', $css);
+    private function extract_used_css(string $css): string {
+        $css = self::replace('/\/\*[\s\S]*?\*\//', '', $css);
 
-        $css = preg_replace('/[\'"]\s*}\s*[\'"]/', 'bwpclosingcurlybracket', $css);
-        $css = preg_replace('/[\'"]\s*{\s*[\'"]/', 'bwpopeningcurlybracket', $css);
+        // used_font_faces() adds back the ones in use
+        $css = self::replace('/@font-face\s*\{(?:[^{}]+|\{[^}]*\})*\}/is', '', $css);
 
-        preg_match_all('/([^{}]+)\{([^{}]+)\}/', $css, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        // used_keyframes() adds back the ones in use. Left in place, steps named from/to were
+        // matched as tags and removed.
+        $css = self::replace_callback('/@(?:-webkit-|-moz-|-o-)?keyframes\s+([^\s{]+)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/i', function (array $m): string {
+            $this->keyframes[trim($m[1], '\'"')][] = $m[0];
+            return '';
+        }, $css);
 
-        $removals = [];
-
-        foreach ($matches as $match) {
-            $block = trim($match[0][0]);
-            if (empty($block) || preg_match('/^@/', $block)) continue;
-
-            $block_selectors      = trim(explode('{', $block)[0]);
-            $individual_selectors = $this->split_selector_by_comma($block_selectors);
-            $keep_block           = false;
-            $used_selectors       = [];
-
-            foreach ($individual_selectors as $sel) {
-                $sel = trim($sel);
-                if ($this->is_selector_used($sel, $selectors, $this->js_classes)) {
-                    $used_selectors[] = $sel;
-                    $keep_block       = true;
-                }
-            }
-
-            if ($keep_block) {
-                $new_selector_str = implode(', ', $used_selectors);
-                $new_block        = str_replace($block_selectors, $new_selector_str, $block);
-                $removals[]       = ['offset' => $match[0][1], 'length' => strlen($match[0][0]), 'replace' => $new_block];
-            } else {
-                $removals[]       = ['offset' => $match[0][1], 'length' => strlen($match[0][0])];
-            }
+        // Print styles never affect the first render
+        if (!$this->standalone) {
+            $css = self::replace('/@media\s+print\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/i', '', $css);
         }
 
-        for ($i = count($removals) - 1; $i >= 0; $i--) {
-            $r   = $removals[$i];
-            $css = substr_replace($css, $r['replace'] ?? '', $r['offset'], $r['length']);
-        }
+        $css = self::replace('/@charset\s+["\'][^"\']+["\']\s*;/i', '', $css);
+        $css = self::replace('/@import\s+(?:url\s*\(\s*["\']?[^)]+["\']?\s*\)|["\'][^"\']+["\'])\s*[^;]*;?/i', '', $css);
 
-        $css = preg_replace('/@+(?=[.#\[])/i', '', $css);
-        $css = str_replace('bwpclosingcurlybracket', '"}"', $css);
-        $css = str_replace('bwpopeningcurlybracket', '"{"', $css);
+        $css = self::replace('/[\'"]\s*}\s*[\'"]/', 'bwpclosingcurlybracket', $css);
+        $css = self::replace('/[\'"]\s*{\s*[\'"]/', 'bwpopeningcurlybracket', $css);
+
+        $css = self::replace_callback('/([^{}]+)\{([^{}]+)\}/', function (array $m): string {
+            $block = trim($m[0]);
+            if ($block[0] === '@') return $m[0];
+
+            $used = array_filter($this->split_selector_by_comma($m[1]), [$this, 'is_selector_used']);
+
+            // Space before the { stays, it can be text: content:"a { b }"
+            return $used ? implode(', ', $used) . substr($m[1], strlen(rtrim($m[1]))) . '{' . $m[2] . '}' : '';
+        }, $css);
+
+        // Stray @ symbols before class, id or attribute selectors, left from removed blocks
+        $css = self::replace('/@+(?=[.#\[])/i', '', $css);
+
+        return str_replace(['bwpclosingcurlybracket', 'bwpopeningcurlybracket'], ['"}"', '"{"'], $css);
+    }
+
+    /**
+     * Drops custom properties (--name: value) that nothing refers to, in the CSS or in the page's
+     * inline styles. Repeats because removing one can leave another unused.
+     */
+    private function remove_unused_variables(string $css, string $html): string {
+        preg_match_all('/var\(\s*(--[\w-]+)/', $html, $m);
+        $html_refs = array_flip($m[1]);
+
+        for ($pass = 0; $pass < 5; $pass++) {
+            preg_match_all('/var\(\s*(--[\w-]+)/', $css, $m);
+            $refs = $html_refs + array_flip($m[1]);
+
+            // The ; after a variable is left in place, so the next variable is checked too
+            $new_css = self::replace_callback('/([{;])\s*(--[\w-]+)\s*:[^;{}]*(?=[;}])/', function (array $d) use ($refs): string {
+                return isset($refs[$d[2]]) ? $d[0] : $d[1];
+            }, $css);
+
+            if ($new_css === $css) break;
+            $css = $new_css;
+        }
 
         return $css;
     }
 
-    private function minify_css(string $css): string {
-        $css = str_replace(["\r\n", "\r", "\n", "\t"], '', $css);
-        $css = preg_replace('/\s+/', ' ', $css);
+    private function remove_empty_rules(string $css): string {
+        for ($pass = 0; $pass < 3; $pass++) {
+            $css = self::replace('/[^{};]+\{[\s;]*\}/', '', $css);
+        }
+        return $css;
+    }
+
+    /**
+     * Replaces quoted strings and url(...) with placeholders, so trimming can't change content
+     * like "a, b" or data URIs that contain ";".
+     */
+    private function protect_strings(string $css): string {
+        $this->protected = [];
+
+        return self::replace_callback('/"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"|\'[^\'\\\\]*(?:\\\\.[^\'\\\\]*)*\'|url\([^)"\']*\)/s', function (array $m): string {
+            $key = 'bwpstr' . count($this->protected) . 'x';
+            $this->protected[$key] = $m[0];
+            return $key;
+        }, $css);
+    }
+
+    private function minify_css(string $css, bool $strings_protected = false): string {
+        $css = self::replace('/\s+/', ' ', $css);
+
+        // Not around : since "a :hover" differs from "a:hover". Only safe once strings are hidden.
+        if ($strings_protected) {
+            $css = self::replace('/\s*([{};,])\s*/', '$1', $css);
+            $css = self::replace('/:\s+/', ':', $css);
+            $css = self::replace('/\s+!important/i', '!important', $css);
+            // "--x: ;" is an empty value, older browsers drop "--x:;" as an error
+            $css = self::replace('/([{;]--[\w-]+:)(?=[;}])/', '$1 ', $css);
+            $css = str_replace(';}', '}', $css);
+        }
+
         return trim($css);
     }
 
@@ -744,23 +840,35 @@ class BQUCSS_Extractor {
         $current = '';
         $depth   = 0;
 
-        for ($i = 0; $i < strlen($selector); $i++) {
-            $char = $selector[$i];
-            if ($char === '(' || $char === '[') {
-                $depth++;
-                $current .= $char;
-            } elseif ($char === ')' || $char === ']') {
-                $depth--;
-                $current .= $char;
-            } elseif ($char === ',' && $depth === 0) {
-                if (trim($current) !== '') $parts[] = trim($current);
+        foreach (str_split($selector) as $char) {
+            if ($char === ',' && $depth === 0) {
+                $parts[] = trim($current);
                 $current = '';
-            } else {
-                $current .= $char;
+                continue;
             }
+            if ($char === '(' || $char === '[') $depth++;
+            if ($char === ')' || $char === ']') $depth--;
+            $current .= $char;
         }
+        $parts[] = trim($current);
 
-        if (trim($current) !== '') $parts[] = trim($current);
-        return $parts;
+        return array_filter($parts, 'strlen');
+    }
+
+    // preg_replace() returns null when PCRE gives up, which would silently empty the CSS
+
+    private static function replace(string $pattern, string $with, string $subject): string {
+        return self::checked(preg_replace($pattern, $with, $subject));
+    }
+
+    private static function replace_callback(string $pattern, callable $with, string $subject): string {
+        return self::checked(preg_replace_callback($pattern, $with, $subject));
+    }
+
+    private static function checked($result): string {
+        if ($result === null) {
+            throw new RuntimeException('PCRE error ' . (int) preg_last_error());
+        }
+        return $result;
     }
 }

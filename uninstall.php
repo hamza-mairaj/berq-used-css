@@ -9,6 +9,8 @@ $bqucss_options = [
     'bqucss_stylesheet_mode',
     'bqucss_remove_font_faces',
     'bqucss_remove_bg_images',
+    'bqucss_version',
+    'bqucss_queue',
 ];
 foreach ($bqucss_options as $bqucss_option) {
     delete_option($bqucss_option);
