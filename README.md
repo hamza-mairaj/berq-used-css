@@ -1,4 +1,4 @@
-# Berq Used CSS
+# Berq Used CSS: Remove Unused CSS & Improve Page Speed
 
 Make your WordPress site load faster by removing unused CSS. Berq Used CSS automatically strips bloated stylesheets down to only what each page actually needs.
 

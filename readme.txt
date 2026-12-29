@@ -1,4 +1,4 @@
-=== Berq Used CSS ===
+=== Berq Used CSS: Remove Unused CSS & Improve Page Speed ===
 Contributors: berqwp, thevisionofhamza
 Tags: performance, speed, used css, optimization, page speed
 Requires at least: 5.0
@@ -38,14 +38,17 @@ It scans each page of your website, figures out exactly which CSS rules are actu
 
 Also check out our other WordPress products.
 
-- [BerqWP](https://berqwp.com/) – All-in-One WordPress performance plugin.
-- [WP Replai](https://wpreplai.com/) – The skills-powered AI customer support agent that lives inside your site, answering questions, walking visitors through fixes, qualifying leads, and only escalating to your team when it truly should.
-- [ElizaWP](https://elizawp.com/) – SEO MCP for AI agents that researches, writes and publishes for WordPress.
-- [Berq Markdown](https://wordpress.org/plugins/berq-markdown/) – Automatically generate markdown version of web pages for AI agents.
-- [CanvoWP](https://canvowp.com/) – Completely free Agent-first website builder plugin. No blocks, no bloat.
-- [Camouflage Security](https://wordpress.org/plugins/camouflage/) – Static WordPress Firewall and PHP Isolation.
-- [Barlapse](https://wordpress.org/plugins/barlapse/) – Fix admin bar overflow issue in WordPress admin panel.
-- [Seenli Blocks](https://wordpress.org/plugins/seenli-blocks/) – Conditional display blocks for logged in users & user roles.
+* [BerqWP](https://berqwp.com/): Page speed, cache and Core Web Vitals optimization.
+* [WP Replai](https://wpreplai.com/): An AI support agent that lives inside your site. It answers questions, walks visitors through fixes, qualifies leads and passes on to your team only when it should.
+* [ElizaWP](https://elizawp.com/): SEO MCP for AI agents that researches, writes and publishes for WordPress.
+* [CanvoWP](https://canvowp.com/): A completely free website builder plugin made for agents. No blocks, no bloat.
+* [WP313](https://wp313.com/): Build and maintain WordPress sites at scale with AI agents. Made for freelancers and agencies.
+* [CommunityDesk](https://wordpress.org/plugins/communitydesk/): Help desk and support ticket system.
+* [Berq Markdown](https://wordpress.org/plugins/berq-markdown/): Makes a markdown version of your pages for AI agents, automatically.
+* [Camouflage Security](https://wordpress.org/plugins/camouflage/): Static WordPress firewall and PHP isolation.
+* [Footloom Analytics](https://wordpress.org/plugins/footloom/): A self hosted alternative to Google Analytics.
+* [Seenli Blocks](https://wordpress.org/plugins/seenli-blocks/): Blocks that show only to logged in users or to certain user roles.
+* [Barlapse](https://wordpress.org/plugins/barlapse/): Fixes an overflowing admin bar in the WordPress admin.
 
 == Installation ==
 
